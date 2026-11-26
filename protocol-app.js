@@ -3,8 +3,8 @@ import {createStore} from './store.js';
 import {hasStartedParticipation,initRemoteSync,restorePersonalLink} from './sync.js';
 import {createTabGuard} from './tab-guard.js';
 import {isPreviewMode,createPreviewRuntime} from './preview-mode.js';
-import {esc,btn,icon,home,modal,phone,payment} from './views.js?v=20261118-list';
-import {VERSION,questions as revisedQuestions,previousQuestions,currentFactors,validateAnswer,routePrompts,reentryRoute,participantQuestions} from './protocol.js?v=20261118-retire-f1';
+import {esc,btn,icon,home,modal,phone,payment} from './views.js?v=20261126-review-fixes';
+import {VERSION,questions as revisedQuestions,previousQuestions,currentFactors,validateAnswer,routePrompts,reentryRoute,participantQuestions,comparisonUnavailable} from './protocol.js?v=20261126-review-fixes';
 import {RESULTS_ORIGIN} from './config.js';
 let questions=revisedQuestions;
 const routeQuestion=()=>store.session.questionnaireVersion===5?'q-R1':'q-routeThought';
@@ -53,6 +53,18 @@ function compareImage(key,height){
  </div>`;
 }
 function setupCompareImages(){
+ const exposure=store.session.measurement.comparisonExposure ||= {a:'loading',b:'loading',hadFailure:false};
+ exposure.a=exposure.b='loading';
+ store.session.measurement.comparisonVisited=true;
+ function updateAvailability(){
+  const available=exposure.a==='loaded'&&exposure.b==='loaded';
+  if(available&&store.session.answers.C1===comparisonUnavailable)delete store.session.answers.C1;
+  app.querySelector('.ut-options').disabled=!available;
+  app.querySelector('[data-action="next"]').disabled=!available;
+  app.querySelector('[data-action="compare-unavailable"]').hidden=available||!['a','b'].some(key=>exposure[key]==='failed');
+  store.save();
+ }
+ updateAvailability();
  for(const panel of app.querySelectorAll('[data-compare-image]')){
   const key=panel.dataset.compareImage;
   const message=panel.querySelector('.compare-image-message');
@@ -63,6 +75,8 @@ function setupCompareImages(){
   function loadImage(isRetry){
    if(attempting)return;
    attempting=true;
+   exposure[key]='loading';
+   updateAvailability();
    panel.setAttribute('aria-busy','true');
    retry.setAttribute('aria-disabled','true');
    statusText.textContent='이미지를 불러오는 중이에요.';
@@ -76,6 +90,9 @@ function setupCompareImages(){
     attempting=false;
     if(!loaded)image.removeAttribute('src');
     if(!panel.isConnected)return;
+    exposure[key]=loaded?'loaded':'failed';
+    if(!loaded)exposure.hadFailure=true;
+    updateAvailability();
     panel.removeAttribute('aria-busy');
     retry.removeAttribute('aria-disabled');
     if(loaded){
@@ -105,7 +122,7 @@ function reference(key){
 function options(q){const a=store.session.answers;
  if(q.type==='text')return `<label class="screenreader-only" for="answer">${esc(q.prompt)}</label><textarea id="answer" data-answer="${q.id}" maxlength="20000" placeholder="${q.placeholder||'자유롭게 적어 주세요.'}" ${a[q.id]===q.unknown?'disabled':''}>${a[q.id]===q.unknown?'':esc(a[q.id]||'')}</textarea><label class="ut-option"><input type="checkbox" data-unknown="${q.id}" ${a[q.id]===q.unknown?'checked':''}>${q.unknown}</label>`;
  if(q.type==='factors')return `<p class="answer-help">중요한 요소를 최대 2개 골라 주세요. 떠오르는 요소가 없으면 다음으로 넘어가도 돼요.</p>${currentFactors.map(([id,l])=>`<label class="ut-option"><input type="checkbox" data-factor="${id}" ${a.F1?.includes(id)?'checked':''}>${l}</label>`).join('')}<div ${a.F1?.includes('other')?'':'hidden'} id="other-field"><label for="other">기타 내용을 적어 주세요.</label><textarea id="other" maxlength="20000" data-answer="F1Other">${esc(a.F1Other||'')}</textarea></div>`;
- return `<fieldset class="ut-options"><legend class="screenreader-only">${esc(q.prompt)}</legend>${q.options.map(l=>`<label class="ut-option"><input type="radio" name="${q.id}" data-answer="${q.id}" value="${esc(l)}" ${a[q.id]===l?'checked':''}>${esc(l)}</label>`).join('')}</fieldset>`;
+ return `<fieldset class="ut-options" ${q.id==='C1'?'disabled':''}><legend class="screenreader-only">${esc(q.prompt)}</legend>${q.options.filter(l=>l!==comparisonUnavailable).map(l=>`<label class="ut-option"><input type="radio" name="${q.id}" data-answer="${q.id}" value="${esc(l)}" ${a[q.id]===l?'checked':''}>${esc(l)}</label>`).join('')}</fieldset>${q.id==='C1'?'<p class="safety">두 이미지를 불러온 뒤 선택할 수 있어요. 이미지가 보이지 않으면 다시 불러오거나 확인하지 못한 것으로 기록하고 넘어갈 수 있어요.</p><button type="button" class="secondary spaced" data-action="compare-unavailable" hidden>이미지를 확인하지 못했어요 - 다음으로</button>':''}`;
 }
 function finalFeedback(q){
  return study(`${title(q.number+' · 선택 질문',esc(q.title))}<label class="question-prompt" for="feedback">${esc(q.prompt)}</label><textarea id="feedback" data-answer="feedback" maxlength="20000">${esc(store.session.answers.feedback||'')}</textarea><p class="safety">의견이 없으면 바로 제출해 주세요.</p><p class="form-error" id="question-error" role="alert"></p>${action('답변 제출하기','submit')}`,'question-page');
@@ -142,11 +159,11 @@ function render(){closeDialog(false);clearTimeout(timer);document.body.classList
  case 'reentry-home':app.innerHTML=reentryHome();break;
  case 'reentry-modal':app.innerHTML=reentryModal();break;
  case 'review':app.innerHTML=finalFeedback(questions.find(item=>item.id==='feedback'));break;
- case 'thanks':app.innerHTML=study(`<h1 id="completion-title" aria-live="polite">답변을 저장하고 있습니다.</h1><p id="save-status" role="status" aria-live="polite"></p><p id="save-detail" class="muted"></p>${btn('retry','저장 다시 시도','secondary')}<details id="save-diagnostics" hidden><summary>저장 오류 기록 보기</summary><pre style="white-space:pre-wrap;overflow-wrap:anywhere"></pre></details><footer class="completion-actions" hidden>${btn('followup','후속 참여 희망','primary')}${btn('share-study','테스트 공유','secondary')}<span class="completion-message" role="status"></span></footer>`,'thanks-page');break;
- case 'resume':app.innerHTML=study(`${title('진행 기록','이어서 진행할까요?')}<p>이 브라우저에 이전 진행 화면과 답변이 저장되어 있습니다.</p>${action('이어서 하기','resume')}${btn('new-person','새 참여 시작','secondary spaced')}`);break;
+ case 'thanks':app.innerHTML=study(`<h1 id="completion-title" aria-live="polite">답변을 저장하고 있습니다.</h1><p id="save-status" role="status" aria-live="polite"></p><p id="save-detail" class="muted"></p>${btn('retry','저장 다시 시도','secondary')}<details id="save-diagnostics" hidden><summary>저장 오류 기록 보기</summary><pre style="white-space:pre-wrap;overflow-wrap:anywhere"></pre></details><footer class="completion-actions" hidden>${btn('followup','후속 참여 희망','primary')}${btn('share-study','테스트 공유','secondary')}${btn('new-person','새 참여 시작','secondary')}<span class="completion-message" role="status"></span></footer>`,'thanks-page');break;
+ case 'resume':app.innerHTML=study(`${title('진행 기록',terminal()?'새로 참여하시겠어요?':'이어서 진행할까요?')}<p>이 브라우저에 이전 참여 기록이 저장되어 있습니다. 새 참여를 시작해도 이전 기록은 유지됩니다.</p>${terminal()?'':action('이어서 하기','resume')}${btn('new-person','새 참여 시작','secondary spaced')}`);break;
  case 'paused':app.innerHTML=study(`<h1>참여를 중단했습니다.</h1><p>${previewMode?'이 창에서 이어서 진행할 수 있습니다.':'지금 보고 있는 개인 링크로 다시 열면 이어서 진행할 수 있습니다.'}</p>${action('이어서 하기','resume')}`);break;
  case 'previous-version':app.innerHTML=study(`${title('진행 기록','테스트가 업데이트됐어요')}<p>새 질문에 답하려면 처음부터 시작해 주세요.</p>${action('새 참여 시작','new-person')}`);break;
- case 'withdrawn':app.innerHTML=study('<h1>참여해 주셔서 감사합니다.</h1><p>참여를 종료했습니다.</p>');break;
+ case 'withdrawn':app.innerHTML=study('<h1>참여해 주셔서 감사합니다.</h1><p>참여를 종료했습니다.</p>'+btn('new-person','새 참여 시작','secondary spaced'));break;
  default:app.innerHTML=study('<h1>진행 상태를 확인해 주세요.</h1>');}
  if(taskScreens.includes(screen))app.insertAdjacentHTML('beforeend',controls());
  else if(!['welcome','thanks','withdrawn','paused','resume','previous-version'].includes(screen))app.querySelector('.study-head-actions')?.insertAdjacentHTML('beforeend',progressMenuButton('study-menu'));
@@ -305,7 +322,24 @@ function openFollowup(trigger){
   finally{submit.disabled=false;}
  };
 }
-function next(){const q=question();if(q){if(q.type==='factors')store.session.answers.F1=(store.session.answers.F1||[]).filter(id=>currentFactors.some(([key])=>key===id));const m=validateAnswer(q,store.session.answers);if(m){error(m);return;}log('question-complete',q.id+' 답변 완료');if(q.id==='P2'){go('reentry');return;}const i=questions.indexOf(q);go(i===questions.length-1?'review':'q-'+questions[i+1].id);return;}const mapping={welcome:'screening',screening:'start',start:'consult',goal:'return',reentry:'reentry-home'};if(screen==='screening'&&(!store.session.screening.interest||!store.session.screening.used)){error('두 질문에 모두 답해 주세요.');return;}if(mapping[screen])go(mapping[screen]);}
+function next(){
+ const q=question();
+ if(q){
+  if(q.id==='C1'&&store.session.answers.C1!==comparisonUnavailable){
+   const exposure=store.session.measurement.comparisonExposure;
+   if(exposure?.a!=='loaded'||exposure?.b!=='loaded'){error('두 이미지를 확인한 뒤 선택해 주세요.');return;}
+  }
+  if(q.type==='factors')store.session.answers.F1=(store.session.answers.F1||[]).filter(id=>currentFactors.some(([key])=>key===id));
+  const m=validateAnswer(q,store.session.answers);if(m){error(m);return;}
+  if(q.id==='P1')store.recordPriceAnswer();
+  log('question-complete',q.id+' 답변 완료');
+  if(q.id==='P2'){go('reentry');return;}
+  const i=questions.indexOf(q);go(i===questions.length-1?'review':'q-'+questions[i+1].id);return;
+ }
+ const mapping={welcome:'screening',screening:'start',start:'consult',goal:'return',reentry:'reentry-home'};
+ if(screen==='screening'&&(!store.session.screening.interest||!store.session.screening.used)){error('두 질문에 모두 답해 주세요.');return;}
+ if(mapping[screen])go(mapping[screen]);
+}
 function taskPoint(event){
  const target=event.target;
  if(!event.detail||dialog||!taskScreens.includes(screen)||target===app||!app.contains(target)||target.closest('.test-controls-bar'))return null;
@@ -343,6 +377,11 @@ document.addEventListener('click',e=>{
   }else next();
  }else if(a==='menu')menu(b);else if(a==='dialog-close')closeDialog();
  else if(a==='previous-question'&&previousQuestion())go(previousQuestion());
+ else if(a==='compare-unavailable'&&screen==='q-C1'){
+  store.session.answers.C1=comparisonUnavailable;
+  delete store.session.answers.C1Reason;
+  save();next();
+ }
  else if(a==='expand'){
   const expanded=b.getAttribute('aria-expanded')!=='true';
   const label=expanded?'접기':'펼쳐보기';
@@ -366,7 +405,7 @@ document.addEventListener('click',e=>{
  else if(a==='reopen'){store.returnToModal();go('return');}
  else if(a==='modal-payment'||a==='tab-coins'){if(screen.startsWith('reentry-'))go(routeQuestion());else{store.arrive(a==='modal-payment'?'modal_payment':'bottom_tab');go('payment');}}
  else if(a==='tab-home')go(screen==='reentry-home'?'reentry-home':'home');
- else if(a==='submit'){const missing=questions.find(q=>validateAnswer(q,store.session.answers));if(missing){go('q-'+missing.id);error('제출하기 전에 답변을 확인해 주세요.');return;}store.submit(store.session.answers);go('thanks');void remote.flush();}
+ else if(a==='submit'){const missing=questions.find(q=>validateAnswer(q,store.session.answers));if(missing){go('q-'+missing.id);error('제출하기 전에 답변을 확인해 주세요.');return;}store.recordPriceAnswer();store.submit(store.session.answers);go('thanks');void remote.flush();}
  else if(a==='retry')void remote.flush();
  else if(a==='pause-participation'){
   store.pause(screen,'참가자가 참여 중단 선택');
@@ -440,7 +479,8 @@ async function init(){
   }
   useVersion();ready=true;
   if(!supported())screen='previous-version';
-  else if(store.session.status==='submitted')screen='thanks';
+   else if(terminal()&&!linked&&newRequested)screen='resume';
+   else if(store.session.status==='submitted')screen='thanks';
   else if(store.session.status==='withdrawn')screen='withdrawn';
   else if(!hasStartedParticipation(store.session))screen='welcome';
   else if(store.restored&&(store.session.status==='paused'||(!linked&&(!sameTab||newRequested))))screen='resume';

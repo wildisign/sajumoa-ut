@@ -72,6 +72,25 @@ export function createStore(options = {}) {
     get error() { return error; },
     get restored() { return restored; },
     save, log,
+    recordPriceAnswer() {
+      const value = session.answers.P1;
+      if (typeof value !== 'string' || !value.trim()) return;
+      session.answerAudit ||= {};
+      const context = session.measurement.comparisonVisited ? 'after_comparison' : 'before_comparison';
+      const at = now();
+      if (!session.answerAudit.P1) {
+        const legacy = session.events.some(e => e.action === 'question-complete' && e.screen === 'q-P1');
+        session.answerAudit.P1 = {firstValue:legacy?null:value,firstAt:legacy?null:at,source:legacy?'legacy_unknown':'first_completion',firstContext:legacy?'unknown':context,revisions:[],revisionCount:0};
+      }
+      const audit = session.answerAudit.P1;
+      const previous = audit.revisions.at(-1)?.value ?? audit.firstValue;
+      if (value !== previous) {
+        audit.revisions.push({value,at,context});
+        audit.revisions = audit.revisions.slice(-5);
+        audit.revisionCount += 1;
+      }
+      save();
+    },
     setScreen(screen) { session.screen = screen; return save(); },
     firstAction(button) {
       if (session.measurement.phase === 'B' || session.measurement.arrived) return true;

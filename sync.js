@@ -1,6 +1,8 @@
 import { RESULTS_ORIGIN } from './config.js';
 
 export const SYNC_KEY = 'sajumoaut.sync.v2';
+// Carry the server capability into this visit even when local backup is unavailable.
+const restoredEntries = new Map();
 const clone = value => JSON.parse(JSON.stringify(value));
 const revision = value => Number.isSafeInteger(value) && value >= 0 ? value : 0;
 const validMeta = meta => meta && typeof meta === 'object' && /^[a-f0-9]{64}$/.test(meta.key || '') && revision(meta.revision) === meta.revision && revision(meta.acknowledged) === meta.acknowledged;
@@ -33,7 +35,8 @@ export async function restorePersonalLink(fragment) {
   const match=/^#resume=([a-zA-Z0-9-]{16,100})\.([a-f0-9]{64})$/.exec(fragment);
   if (!match) throw new Error('개인 링크가 온전하지 않습니다. 원래 창에서 다시 복사해 주세요.');
   const [,id,key]=match;
-  const queue=JSON.parse(localStorage.getItem(SYNC_KEY)||'{}');
+  let queue={};
+  try { queue=JSON.parse(localStorage.getItem(SYNC_KEY)||'{}')||{}; } catch { /* Server restoration remains available. */ }
   const cached=queue[id];
   const local=validMeta(cached)&&cached.key===key&&cached.snapshot?.id===id ? cached : null;
   let response;
@@ -43,19 +46,23 @@ export async function restorePersonalLink(fragment) {
       body:JSON.stringify({id,writeKey:key}),signal:AbortSignal.timeout(12000)
     });
   } catch {
-    if (local && !local.blocked) return local.snapshot;
+    if (local && !local.blocked) { restoredEntries.set(id,clone(local)); return local.snapshot; }
     throw new Error('인터넷 연결을 확인한 뒤 다시 시도해 주세요.');
   }
   if (!response.ok) {
-    if (response.status===404 && local && !local.acknowledged && !local.blocked) return local.snapshot;
+    if (response.status===404 && local && !local.acknowledged && !local.blocked) { restoredEntries.set(id,clone(local)); return local.snapshot; }
     throw new Error(response.status===404?'기록을 찾지 못했습니다. 원래 창에서 저장한 뒤 개인 링크를 다시 열어 주세요.':'진행 기록을 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.');
   }
   const {session,revision:serverRevision}=await response.json();
   if (session?.id!==id || !Number.isSafeInteger(serverRevision) || serverRevision<1) throw new Error('진행 기록을 확인할 수 없습니다.');
-  if (local && !local.blocked && local.acknowledged===serverRevision) return local.snapshot;
-  const latest=JSON.parse(localStorage.getItem(SYNC_KEY)||'{}');
-  latest[id]={key,revision:serverRevision,acknowledged:serverRevision,fingerprint:fingerprint(session),snapshot:session};
-  localStorage.setItem(SYNC_KEY,JSON.stringify(latest));
+  if (local && !local.blocked && local.acknowledged===serverRevision) { restoredEntries.set(id,clone(local)); return local.snapshot; }
+  const meta={key,revision:serverRevision,acknowledged:serverRevision,fingerprint:fingerprint(session),snapshot:session};
+  restoredEntries.set(id,meta);
+  try {
+    const latest=JSON.parse(localStorage.getItem(SYNC_KEY)||'{}')||{};
+    latest[id]=meta;
+    localStorage.setItem(SYNC_KEY,JSON.stringify(latest));
+  } catch { /* The in-memory handoff retains both the record and its write capability. */ }
   return session;
 }
 
@@ -133,6 +140,11 @@ export function initRemoteSync(store, options = {}) {
     } catch { backup = false; }
   }
   refresh();
+  if (restoredEntries.has(activeId)) {
+    entries[activeId]=clone(restoredEntries.get(activeId));
+    restoredEntries.delete(activeId);
+    persist(activeId);
+  }
 
   function persist(id) {
     try {

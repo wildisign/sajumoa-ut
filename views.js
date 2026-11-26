@@ -6,14 +6,14 @@ function icon(name) {
   if (name === 'keypad') return '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">' + [5,12,19].flatMap(x=>[3,9,15].map(y=>`<circle cx="${x}" cy="${y}" r="2" fill="currentColor"/>`)).join('') + '<circle cx="12" cy="21" r="2" fill="currentColor"/></svg>';
   return `<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${paths[name] || paths.star}"/></svg>`;
 }
-function btn(id,label,cls='',inert=false,content=esc(label)) { return `<button type="button" class="${cls}" data-action="${id}" data-label="${esc(label)}" aria-label="${esc(label)}" ${inert?'aria-disabled="true"':''}>${content}</button>`; }
+function btn(id,label,cls='',inert=false,content=esc(label)) { return `<button type="button" class="${cls}" data-action="${id}" data-label="${esc(label)}" aria-label="${esc(label)}" ${inert?'aria-disabled="true" tabindex="-1"':''}>${content}</button>`; }
 const coin = '<span class="coin" aria-hidden="true">C</span>';
 function legacyStudy(body, cls='', foot=true) {
  return `<section class="study ${cls}"><header class="study-head"><span class="study-brand">사주모아</span><span class="study-badge">${previewMode?'PREVIEW':'USER TEST'}</span></header><div class="study-body">${body}</div>${foot?'<footer class="study-foot"><span>사주모아 · 사용자 테스트</span></footer>':''}</section>`;
 }
 function nav(active='home',readOnly=false) { return `<nav class="bottom-nav" aria-label="앱 하단 메뉴">${[['home','홈'],['heart','찜'],['user','마이페이지'],['coins','포인트 충전']].map(([i,l])=>btn('tab-'+i,l,(active===i?'active':''),readOnly||(i!=='home'&&i!=='coins'),icon(i)+l)).join('')}</nav>`; }
 function listArea(action,label,left,top,width,height,inert=false){
- return `<button type="button" data-action="${action}" data-label="${label}" aria-label="${label}" ${inert?'aria-disabled="true"':''} style="left:${left}%;top:${top}%;width:${width}%;height:${height}%"></button>`;
+ return `<button type="button" data-action="${action}" data-label="${label}" aria-label="${label}" ${inert?'aria-disabled="true" tabindex="-1"':''} style="left:${left}%;top:${top}%;width:${width}%;height:${height}%"></button>`;
 }
 function home(card=''){
  const categories=['타로','사주','신점','후기'].map((label,i)=>listArea('category-'+i,label,i*25,30,25,65,true)).join('');
