@@ -452,7 +452,7 @@ function connect(){
 }
 async function startNew(){
  unsubscribe?.();remote?.dispose();
- if(preview)store=preview.createStore();else store.newSession();
+ if(preview){preview.reset();store=preview.createStore();}else store.newSession();
  history.replaceState({screen},'',location.pathname+location.search);
  store.session.participationStartedAt=null;
  store.session.questionnaireVersion=await availableVersion();
